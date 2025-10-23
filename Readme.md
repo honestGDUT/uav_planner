@@ -1,0 +1,1 @@
+rostopic pub /uav0/command std_msgs/Int32 "data: 1"

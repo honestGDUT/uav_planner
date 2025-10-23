@@ -1,0 +1,26 @@
+<launch>
+     <!--base_link camera_link 都是 frame_id. 这里切记 args 里边的结果 x,y,z 以及rpy会累加计算到-->
+    <!-- <node pkg="tf" type="static_transform_publisher" name="base_link_to_camera_link"
+        args="0 0 -0.05 1.5707963 3.1415927 0 iris_0/base_link camera_link 100" /> -->
+
+    <arg name="marker_size" default="5" />
+    <arg name="max_new_marker_error" default="0.05" />
+    <arg name="max_track_error" default="0.1" />
+    <arg name="cam_image_topic" default="/usb_cam/image_raw" />
+    <arg name="cam_info_topic" default="/usb_cam/camera_info" />
+    <arg name="output_frame" default="camera_link"/>
+
+
+    <node name="ar_track_alvar" pkg="ar_track_alvar" type="individualMarkersNoKinect" respawn="false" output="screen">
+        <param name="marker_size"           type="double" value="$(arg marker_size)" />
+        <param name="max_new_marker_error"  type="double" value="$(arg max_new_marker_error)" />
+        <param name="max_track_error"       type="double" value="$(arg max_track_error)" />
+        <param name="output_frame"          type="string" value="$(arg output_frame)" />
+        <param name="debug" value="true" />
+
+        <remap from="camera_image"  to="$(arg cam_image_topic)" />
+        <remap from="camera_info"   to="$(arg cam_info_topic)" />
+    </node>
+
+
+</launch>
