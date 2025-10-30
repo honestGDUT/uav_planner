@@ -5,6 +5,7 @@
 #include <mavros_msgs/State.h>
 #include <geometry_msgs/Twist.h>
 #include <mavros_msgs/PositionTarget.h>
+#include <mavros_msgs/GlobalPositionTarget.h>
 #include <geometry_msgs/PoseStamped.h>
 #include <mavros_msgs/ActuatorControl.h>
 #include <mavros_msgs/AttitudeTarget.h>
@@ -24,7 +25,7 @@ class OffboardControl {
   OffboardControl(void):
     offboard_nh_("") {
   mavros_setpoint_pos_pub_ = offboard_nh_.advertise<mavros_msgs::PositionTarget>("/iris_0/mavros/setpoint_raw/local", 1);
-  mavros_setpoint_global_pub_ = offboard_nh_.advertise<mavros_msgs::PositionTarget>("/iris_0/mavros/setpoint_raw/global", 1);
+  mavros_setpoint_global_pub_ = offboard_nh_.advertise<mavros_msgs::GlobalPositionTarget>("/iris_0/mavros/setpoint_raw/global", 1);
   //对应于send_pos_xyz和send_body_velxyz_setpoint
   mount_control_pub_ = offboard_nh_.advertise<mavros_msgs::MountControl>("/iris_0/mavros/mount_control/command", 1);
 
@@ -181,16 +182,16 @@ void OffboardControl::send_pos_setpoint(const Eigen::Vector3d& pos_sp, float yaw
 
 void OffboardControl::send_global_pos_setpoint(const Eigen::Vector3d& global_pos_sp, float yaw_sp)
 {
-    mavros_msgs::PositionTarget pos_setpoint;
+    mavros_msgs::GlobalPositionTarget pos_setpoint;
     //Bitmask toindicate which dimensions should be ignored (1 means ignore,0 means not ignore; Bit 10 must set to 0)
     //Bit 1:x, bit 2:y, bit 3:z, bit 4:vx, bit 5:vy, bit 6:vz, bit 7:ax, bit 8:ay, bit 9:az, bit 10:is_force_sp, bit 11:yaw, bit 12:yaw_rate
     //Bit 10 should set to 0, means is not force sp
     pos_setpoint.type_mask = /*1 + 2 + 4 */+ 8 + 16 + 32 + 64 + 128 + 256 + 512 /*+ 1024*/ + 2048;
     pos_setpoint.coordinate_frame = 6; //GLOBAL
 
-    pos_setpoint.position.x = global_pos_sp[0];
-    pos_setpoint.position.y = global_pos_sp[1];
-    pos_setpoint.position.z = global_pos_sp[2];
+    pos_setpoint.latitude = global_pos_sp[0];
+    pos_setpoint.longitude = global_pos_sp[1];
+    pos_setpoint.altitude = global_pos_sp[2];
     pos_setpoint.yaw = yaw_sp;
     mavros_setpoint_global_pub_.publish(pos_setpoint);
 }   

@@ -1,14 +1,8 @@
 <launch>
-
-    <arg name="smallMarker_size" value="5.3"/> <!--cm-->
-    <arg name="bigMarker_size" value="17.5"/> <!--cm-->
-
-	<include file="$(find uav_planner)/launch/ar_track_camera_sitl.launch" >
-		<arg name="marker_size" value="$(arg smallMarker_size)" />
-	</include>
+	<include file="$(find uav_planner)/launch/aruco_detection.launch" />
 
 	<node pkg="uav_planner" type="landing_control_p200_node" name="landing_control_p200_node" output="screen" >
-		<param name="search_alt_" value = "3"/>	<!--3m-->
+		<param name="search_alt_" value = "5"/>	<!--3m-->
 		<param name="small_marker_id" value = "0"/>  
 		<param name="big_marker_id" value = "4"/> 
 		<param name="big_marker_size" value = "$(arg bigMarker_size)"/>
@@ -27,19 +21,11 @@
 		<param name="Thres_count_small" value = "35"/>	<!--35-->
 		<param name="Thres_height_small" value = "1.6"/>	<!-- lower than 1m then switch to small tag -->
 		<param name="Thres_count_land" value = "9"/>	<!--3-->
-		<param name="landing_vel" value = "0.07"/>	 <!--max landing vel 0.1m/s-->
+		<param name="landing_vel" value = "0.2"/>	 <!--max landing vel 0.1m/s-->
 		<param name="scale_factor" value = "0.4"/>	 <!--landing vel scale in small stage, 0.5-->
     <param name="landoverH" value = "0.2"/> <!--0.2m--> <!--Height lower than landoverH or tag distance lower than landoverH_tag, land-->
-    <param name="landoverH_tag" value = "0.1"/> <!--0.1m-->			 
+    <param name="landoverH_tag" value = "0.2"/> <!--0.1m-->			 
 	</node>
-
-
-  <arg name="rqt_image" default="true"/>
-  <group if="$(arg rqt_image)">
-    <node pkg="rqt_image_view" type="rqt_image_view" name="rqt_image_view1" output="screen">
-    </node>
-  </group>
-
 
   <arg name="visualization" default="true"/>
   <group if="$(arg visualization)">

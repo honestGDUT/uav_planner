@@ -11,11 +11,15 @@ using namespace Eigen;
 
 PX4Landing::PX4Landing(const ros::NodeHandle& nh, const ros::NodeHandle& nh_private):
   nh_(nh),
-  nh_private_(nh_private) {
+  nh_private_(nh_private),
+  tf_listener_(tf_buffer_) {
   Initialize();
   cmdloop_timer_ = nh_.createTimer(ros::Duration(0.05), &PX4Landing::CmdLoopCallback, this); //周期为 //0.05s spx
+
+  debug_pub_ = nh_.advertise<uav_planner::DebugInfo>("/debug_info", 10);
   //订阅降落板相对飞机位置
-  ar_pose_sub_ = nh_.subscribe("ar_pose_marker", 1, &PX4Landing::ArPoseCallback, this,ros::TransportHints().tcpNoDelay());
+  ar_pose_small_sub_ = nh_.subscribe("/aruco_marker_1/pose", 1, &PX4Landing::ArPoseSmallCallback, this,ros::TransportHints().tcpNoDelay());
+  ar_pose_big_sub_   = nh_.subscribe("/aruco_marker_2/pose", 1, &PX4Landing::ArPoseBigCallback, this,ros::TransportHints().tcpNoDelay());
   //订阅用户发送的GPS坐标
   gps_sub_ = nh_.subscribe("/target_gps", 10, &PX4Landing::GpsCallback, this,ros::TransportHints().tcpNoDelay());
 
@@ -23,7 +27,8 @@ PX4Landing::PX4Landing(const ros::NodeHandle& nh, const ros::NodeHandle& nh_priv
   global_pos_sub_ = nh_.subscribe("/iris_0/mavros/global_position/global", 1, &PX4Landing::GlobalPosCallback,this,ros::TransportHints().tcpNoDelay());
   mavtwistSub_ = nh_.subscribe("/iris_0/mavros/local_position/velocity_local", 1, &PX4Landing::Px4VelCallback, this, ros::TransportHints().tcpNoDelay());
   rel_alt_sub_ = nh_.subscribe("/iris_0/mavros/global_position/rel_alt", 1, &PX4Landing::Px4RelAltCallback,this,ros::TransportHints().tcpNoDelay());
-
+  imu_sub_ = nh_.subscribe<sensor_msgs::Imu>("/iris_0/mavros/imu/data", 10,
+				&PX4Landing::imuCallback, this);
   state_sub_ = nh_.subscribe("/iris_0/mavros/state", 1, &PX4Landing::Px4StateCallback,this,ros::TransportHints().tcpNoDelay());
 
   cmd_sub = nh_.subscribe("/uav0/command",10,&PX4Landing::cmdCallback,this,ros::TransportHints().tcpNoDelay()); 
@@ -308,8 +313,8 @@ void PX4Landing::LandingStateUpdate()
 				}	
 				else//搜寻目标
 				{
-					posxyz_target[0] = temp_pos_drone[0];  //时刻给起飞点位置（uwb保证精度）;
-					posxyz_target[1] = temp_pos_drone[1];  //时刻给起飞点位置（uwb保证精度）;
+					posxyz_target[0] = px4_pose_[0];  //时刻给起飞点位置（uwb保证精度）;
+					posxyz_target[1] = px4_pose_[1];  //时刻给起飞点位置（uwb保证精度）;
 					posxyz_target[2] = search_alt_;
 					desire_yawVel_ = 0; //rotate to find the ARtag 
 					OffboardControl_.send_pos_yawrate_setpoint(posxyz_target, desire_yawVel_);
@@ -437,11 +442,11 @@ void PX4Landing::LandingStateUpdate()
 					cout << "small count:" << small_count << endl;
 				}
 
-				if(detect_small == true && small_count > Thres_count_small && px4_pose_[2] < Thres_height_small)
+				if(detect_small == true && ar_pose_big_[2] < 0.8 && small_count > Thres_count_small)
 				{
 					LandingState = LANDING_SMALL;   
 					small_count = 0;
-					cout << "ARtag SMALL" <<endl;  
+					cout << "ARtag BIG too low, switch to SMALL" <<endl;  
 				}
 
 				if(px4_state_.mode != "OFFBOARD")			//如果在LANDING中途中切换到onboard，则跳到WAITING
@@ -452,7 +457,7 @@ void PX4Landing::LandingStateUpdate()
 
 				desire_xyVel_[0] = desire_vel_[0];
 				desire_xyVel_[1] = desire_vel_[1];
-				//desire_xyVel_[2] = desire_vel_[2]; //这里采用pid给出的z轴速度
+				// desire_xyVel_[2] = desire_vel_[2]; //这里采用pid给出的z轴速度
 				desire_xyVel_[2] = -landing_vel; //这里下降用恒速
 				desire_yawVel_ = desire_vel_[3];
 				OffboardControl_.send_body_velxyz_setpoint(desire_xyVel_,desire_yawVel_);
@@ -482,7 +487,7 @@ void PX4Landing::LandingStateUpdate()
 				{	
 					desire_xyVel_[0] = 0;
 					desire_xyVel_[1] = 0;
-					//desire_xyVel_[2] = desire_vel_[2]; //保持速度下降
+					// desire_xyVel_[2] = desire_vel_[2]; //保持速度下降
 					desire_xyVel_[2] = -scale_factor*landing_vel; //这里下降用恒速
 					desire_yawVel_ = 0;
 					cout << "ARtag SMALL:small missing" <<endl;
@@ -492,7 +497,7 @@ void PX4Landing::LandingStateUpdate()
 
 				if(px4_pose_[2] <= landoverH_ ||ar_pose_small_[2] <= landoverH_tag_) //when landing lower than 0.5m ,distance sensor is not accurate at all.camera not calibrated well and ar_pose scale 3rd
 				{
-					//if(detect_small == true && (fabs(ar_pose_small_[0]) < landoverXY_) && (fabs(ar_pose_small_[1]) < landoverXY_))
+					// if(detect_small == true && (fabs(ar_pose_small_[0]) < landoverXY_) && (fabs(ar_pose_small_[1]) < landoverXY_))
 					land_count ++;
 					cout << "land count:" << land_count << endl;
 				}
@@ -518,55 +523,89 @@ void PX4Landing::LandingStateUpdate()
 
 		default:
 			cout << "error state" <<endl;
-	}	
+	}
+
+	uav_planner::DebugInfo debug_msg;
+	debug_msg.ar_pose_big[0]= ar_pose_big_[0];
+	debug_msg.ar_pose_big[1]= ar_pose_big_[1];
+	debug_msg.ar_pose_big[2]= ar_pose_big_[2];
+	debug_msg.ar_pose_small[0]= ar_pose_small_[0];
+	debug_msg.ar_pose_small[1]= ar_pose_small_[1];
+	debug_msg.ar_pose_small[2]= ar_pose_small_[2];
+	debug_msg.desire_xyVel[0]= desire_xyVel_[0];
+	debug_msg.desire_xyVel[1]= desire_xyVel_[1];
+	debug_msg.desire_xyVel[2]= desire_xyVel_[2];
+	debug_pub_.publish(debug_msg);
 }
 
 /*接收降落板相对飞机的位置以及偏航角*/
-void PX4Landing::ArPoseCallback(const uav_planner::AlvarMarkers::ConstPtr &msg)
+void PX4Landing::ArPoseSmallCallback(const geometry_msgs::PoseStamped::ConstPtr& pose_msg)
 {
-	detect_state = false;
-	detect_small = false;
-	detect_big = false;
-  double temp_roll,temp_pitch,temp_yaw;
-  tf::Quaternion quat;
-	for(auto &item : msg->markers)
+	if (!pose_msg) {
+        ROS_ERROR("Received null pose message in ArPoseSmallCallback");
+        detect_state = false;
+        detect_small = false;
+		small_count = 0;
+        return;
+    }	
+	detect_state = true;
+	detect_small = true;
+
+	try
 	{
-		if(item.id == small_marker_id_)
-		{
-			detect_state = true;
-			detect_small = true;
-      		//ar_pose_small_[0] = -(item.pose.pose.position.x - 0.0); //old kinetic
-      		//ar_pose_small_[1] = (item.pose.pose.position.y - 0.0);  //old kinetic
-      		ar_pose_small_[0] = (item.pose.pose.position.y - 0.0); //melodic
-      		ar_pose_small_[1] = (item.pose.pose.position.x - 0.0); //melodic
-      		ar_pose_small_[2] = item.pose.pose.position.z;
-      		tf::quaternionMsgToTF(item.pose.pose.orientation,quat);
-      		tf::Matrix3x3(quat).getRPY(temp_roll,temp_pitch,temp_yaw);
-			markers_yaw_ = temp_yaw;
-//			cout << "ar_pose_[0]:"  << ar_pose_[0] << endl;
-//			cout << "ar_pose_[1]:"  << ar_pose_[1] << endl;
-//			cout << "ar_pose_[2]:"  << ar_pose_[2] << endl;
-//			cout << "markers_yaw_: "  << markers_yaw_ << endl;
-		}
-		if(item.id == big_marker_id_)
-		{
-			detect_state = true;
-			detect_big = true;
-      		//ar_pose_big_[0] = -(item.pose.pose.position.x - 0.0) *big_marker_size/small_marker_size; //old kinetic
-      		//ar_pose_big_[1] = (item.pose.pose.position.y - 0.0) *big_marker_size/small_marker_size; //old kinetic
-      		ar_pose_big_[0] = (item.pose.pose.position.y - 0.0) *big_marker_size/small_marker_size; //melodic
-      		ar_pose_big_[1] = (item.pose.pose.position.x - 0.0) *big_marker_size/small_marker_size; //melodic
-      		ar_pose_big_[2] = item.pose.pose.position.z *big_marker_size/small_marker_size;
-      		tf::quaternionMsgToTF(item.pose.pose.orientation,quat);
-      		tf::Matrix3x3(quat).getRPY(temp_roll,temp_pitch,temp_yaw);
-			markers_yaw_ = temp_yaw;
-//			cout << "ar_pose_[0]:"  << ar_pose_[0] << endl;
-//			cout << "ar_pose_[1]:"  << ar_pose_[1] << endl;
-//			cout << "ar_pose_[2]:"  << ar_pose_[2] << endl;
-//			cout << "markers_yaw_: "  << markers_yaw_ << endl;
-		}
+		geometry_msgs::TransformStamped transformStamped = tf_buffer_.lookupTransform("iris_0/base_link", small_tag_frame_, ros::Time(0));
+		// 提取位置信息
+		ar_pose_small_[0] = -transformStamped.transform.translation.x;
+		ar_pose_small_[1] = -transformStamped.transform.translation.y;
+		ar_pose_small_[2] = -transformStamped.transform.translation.z;
+
+		// 提取姿态信息
+		markers_yaw_ = 0;
 	}
-	cout << "detect_state :" << detect_state << endl;
+	catch(const std::exception& e)
+	{
+		std::cerr << e.what() << '\n';
+	}
+		
+	// // 提取位置信息
+	// ar_pose_small_[0] = pose_msg->pose.position.x;  // melodic版本
+	// ar_pose_small_[1] = pose_msg->pose.position.y;
+	// ar_pose_small_[2] = pose_msg->pose.position.z;
+	//ROS_INFO("Small tag detected via TF")		
+}
+
+void PX4Landing::ArPoseBigCallback(const geometry_msgs::PoseStamped::ConstPtr& pose_msg)
+{
+    if (!pose_msg) {
+        ROS_ERROR("Received null pose message in ArPoseBigCallback");
+        detect_state = false;
+        detect_big = false;
+        return;
+    }
+	detect_state = true;
+	detect_big = true;
+	
+	try
+	{
+		geometry_msgs::TransformStamped transformStamped = tf_buffer_.lookupTransform("iris_0/base_link", big_tag_frame_, ros::Time(0));
+		// 提取位置信息
+		ar_pose_big_[0] = -transformStamped.transform.translation.x;
+		ar_pose_big_[1] = -transformStamped.transform.translation.y;
+		ar_pose_big_[2] = -transformStamped.transform.translation.z;
+
+		// 提取姿态信息
+		markers_yaw_ = 0;
+	}
+	catch(const std::exception& e)
+	{
+		std::cerr << e.what() << '\n';
+	}
+	
+	// // 提取位置信息
+	// ar_pose_big_[0] = pose_msg->pose.position.x;  // melodic版本
+	// ar_pose_big_[1] = pose_msg->pose.position.y;
+	// ar_pose_big_[2] = pose_msg->pose.position.z;
+
 }
 
 void PX4Landing::GpsCallback(const sensor_msgs::NavSatFix::ConstPtr &msg)
@@ -593,6 +632,7 @@ void PX4Landing::GlobalPosCallback(const sensor_msgs::NavSatFix::ConstPtr &msg)
 void PX4Landing::Px4VelCallback(const geometry_msgs::TwistStamped::ConstPtr& msg)
 {
 	// Read the Drone Velocity from the Mavros Package [Frame: ENU]
+	velocity_ = *msg;
 	Eigen::Vector3d vel_drone_fcu_enu(msg->twist.linear.x,msg->twist.linear.y,msg->twist.linear.z);
 	px4_vel_ = vel_drone_fcu_enu;
 
@@ -610,6 +650,11 @@ void PX4Landing::Px4RelAltCallback(const std_msgs::Float64::ConstPtr& msg)
 	rel_alt_ = data;	
 }
 
+void PX4Landing::imuCallback(const sensor_msgs::Imu::ConstPtr& msg)
+{
+	 imu_data_ = *msg;
+}
+
 /*接收来自飞控的当前飞机状态*/
 void PX4Landing::Px4StateCallback(const mavros_msgs::State::ConstPtr& msg)
 {
@@ -622,14 +667,77 @@ void PX4Landing::cmdCallback(const std_msgs::Int32::ConstPtr& msg)
 	cout << "receive command: " << command.data << endl;
 }
 
+bool PX4Landing::land_detector()
+{
+	// // 检查是否处于LAND模式
+    //     bool in_land_mode = (px4_state_.mode == "AUTO.LAND") || 
+    //                        (px4_state_.mode == "LAND");
+        
+    //     // 检查着陆状态标志
+    //     bool landed_state = extended_state_.landed_state == mavros_msgs::ExtendedState::LANDED_STATE_ON_GROUND;
+        
+    //     // 检查速度条件
+    //     double horizontal_speed = sqrt(velocity_.twist.linear.x * velocity_.twist.linear.x + 
+    //                                   velocity_.twist.linear.y * velocity_.twist.linear.y);
+    //     double vertical_speed = abs(velocity_.twist.linear.z);
+    //     bool velocity_ok = (horizontal_speed < landing_velocity_threshold_) && 
+    //                       (vertical_speed < landing_velocity_threshold_);
+        
+    //     // 检查高度条件
+    //     bool altitude_ok = (local_position_.pose.position.z < landing_altitude_threshold_);
+        
+    //     // 检查姿态条件（无人机是否平稳）
+	// 	// 从四元数计算欧拉角
+    //     tf2::Quaternion quat;
+    //     tf2::fromMsg(imu_data_.orientation, quat);
+        
+    //     double roll, pitch, yaw;
+    //     tf2::Matrix3x3(quat).getRPY(roll, pitch, yaw);
+        
+    //     // 转换为角度
+    //     roll = fabs(roll * 180.0 / M_PI);
+    //     pitch = fabs(pitch * 180.0 / M_PI);
+    //     bool attitude_ok = isUAVStable();
+        
+    //     // 着陆检测逻辑
+    //     if (in_land_mode && !was_in_land_mode_) {
+    //         // 刚进入着陆模式
+    //         landing_start_time_ = ros::Time::now();
+    //         was_in_land_mode_ = true;
+    //         ROS_INFO("Landing sequence started");
+    //     }
+        
+    //     if (was_in_land_mode_) {
+    //         // 检查着陆完成条件
+    //         bool landing_complete = landed_state && velocity_ok && altitude_ok && attitude_ok;
+            
+    //         // 检查超时
+    //         bool timeout = (ros::Time::now() - landing_start_time_).toSec() > max_landing_duration_;
+            
+    //         if (landing_complete) {
+    //             landing_detected_ = true;
+    //             ROS_INFO("Landing detected successfully!");
+    //         } else if (timeout) {
+    //             ROS_WARN("Landing timeout - landing sequence took too long");
+    //             was_in_land_mode_ = false;
+    //         }
+    //     }
+        
+    //     // 发布着陆状态
+    //     std_msgs::Bool landing_msg;
+    //     landing_msg.data = landing_detected_;
+    //     landing_status_pub_.publish(landing_msg);
+        
+        return landing_detected_;
+}
 
 /*初始化*/
 void PX4Landing::Initialize()
 {
   //读取offboard模式下飞机的搜索高度
-  nh_private_.param<float>("search_alt_", search_alt_, 3);
+  nh_private_.param<float>("search_alt_", search_alt_, 4);
   //小二维码的id号,大二维码用作高处的水平面接近，不使用其高度数据。
-  nh_private_.param<float>("big_marker_id", big_marker_id_, 4);
+  nh_private_.param<float>("big_marker_id", big_marker_id_, 1);
   nh_private_.param<float>("small_marker_id", small_marker_id_, 0);
   nh_private_.param<float>("PidXY_p", s_PidXY.p, 0.5);
   nh_private_.param<float>("PidXY_d", s_PidXY.d, 0);
@@ -645,13 +753,13 @@ void PX4Landing::Initialize()
 
   nh_private_.param<int>("Thres_count_detect",Thres_count_detect, 30);
   nh_private_.param<int>("Thres_count_approach",Thres_count_approach, 10);
-  nh_private_.param<int>("Thres_count_small",Thres_count_small, 20);
+  nh_private_.param<int>("Thres_count_small",Thres_count_small, 50);
   nh_private_.param<float>("Thres_height_small",Thres_height_small, 1);
   nh_private_.param<int>("Thres_count_land",Thres_count_land, 5);
-  nh_private_.param<float>("landing_vel", landing_vel, 0.11);
+  nh_private_.param<float>("landing_vel", landing_vel, 0.07);
   nh_private_.param<float>("scale_factor", scale_factor, 1);
   nh_private_.param<float>("landoverH", landoverH_, 0.2);
-  nh_private_.param<float>("landoverH_tag", landoverH_tag_, 0.1);
+  nh_private_.param<float>("landoverH_tag", landoverH_tag_, 0.2);
   //nh_private_.param<float>("landoverXY", landoverXY_, 0.05);
 
   //期望的飞机相对降落板的位置

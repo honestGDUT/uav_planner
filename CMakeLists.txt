@@ -14,8 +14,7 @@ find_package(catkin REQUIRED COMPONENTS
 
 add_message_files(
   FILES
-  AlvarMarker.msg
-  AlvarMarkers.msg
+  DebugInfo.msg
 )
 
 generate_messages(
@@ -34,6 +33,8 @@ catkin_package(
  CATKIN_DEPENDS roscpp rospy std_msgs message_runtime geometry_msgs sensor_msgs 
 #  DEPENDS system_lib
 )
+
+
 
 include_directories(
  include

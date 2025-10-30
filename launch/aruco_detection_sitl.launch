@@ -1,0 +1,37 @@
+<launch>
+<!-- 第一个ArUco码检测节点 -->
+    <node name="aruco_marker_1" pkg="aruco_ros" type="single" output="screen">
+        <remap from="/camera_info" to="/iris_0/camera/camera_info" />
+        <remap from="/image" to="/iris_0/camera/image_raw" />
+
+        <param name="publish_tf" value="true" />
+        <!-- 指定第一个ArUco码的ID -->
+        <param name="marker_id" value="555"/>
+        <!-- 指定第一个ArUco码的实际物理尺寸（单位：米） -->
+        <param name="marker_size" value="0.15"/>
+        <!-- 指定发布的标记坐标系，确保每个标记唯一 -->
+        <param name="marker_frame" value="aruco_marker_1" />
+        <param name="camera_frame" value="iris_0/camera_link"/>
+        <param name="reference_frame" value="iris_0/camera_link"/>
+    </node>
+
+    <!-- 第二个ArUco码检测节点 -->
+    <node name="aruco_marker_2" pkg="aruco_ros" type="single" output="screen">
+        <remap from="/camera_info" to="/iris_0/camera/camera_info" />
+        <remap from="/image" to="/iris_0/camera/image_raw" />
+
+        <param name="publish_tf" value="true" />
+        <!-- 指定第二个ArUco码的ID -->
+        <param name="marker_id" value="666"/>
+        <!-- 指定第二个ArUco码的实际物理尺寸（单位：米） -->
+        <param name="marker_size" value="0.6"/>
+        <!-- 指定发布的标记坐标系，确保每个标记唯一 -->
+        <param name="marker_frame" value="aruco_marker_2" />
+        <param name="camera_frame" value="iris_0/camera_link"/>
+        <param name="reference_frame" value="iris_0/camera_link"/>
+    </node>
+
+
+  <node pkg="tf" type="static_transform_publisher" name="base_link_to_camera_link"
+    args="0 0 -0.05 1.5707963 3.1415927 0 iris_0/base_link  iris_0/camera_link 100" />
+</launch>
